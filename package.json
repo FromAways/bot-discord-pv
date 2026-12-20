@@ -2,6 +2,7 @@
   "name": "bot-discord",
   "version": "1.0.0",
   "description": "Bot Discord : protection, modération, giveaways, tickets, rangs, logs et rôles.",
+  "license": "MIT",
   "private": true,
   "main": "index.js",
   "scripts": {

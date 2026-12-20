@@ -91,3 +91,7 @@ Le bot enregistre ses données dans des fichiers `.json` et dans le dossier `bac
 
 - `+load` supprime tous les salons et les rôles du serveur, sans retour possible.
 - `+dmall` envoie un message privé à tous les membres. Discord peut bloquer un bot qui en abuse.
+
+## Licence
+
+Ce projet est sous licence [MIT](LICENSE).

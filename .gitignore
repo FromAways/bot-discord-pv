@@ -3,6 +3,7 @@
 !/.gitignore
 !/.env.example
 !/README.md
+!/LICENSE
 !/index.js
 !/config.js
 !/lancer.bat
