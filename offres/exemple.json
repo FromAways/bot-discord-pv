@@ -1,0 +1,28 @@
+{
+  "couleur": "#5865f2",
+  "blocs": [
+    {
+      "texte": [
+        "## 📢 Titre de mon message",
+        "Une phrase de présentation."
+      ]
+    },
+    {
+      "texte": [
+        "**Une section**",
+        "{emoji:nom_emoji|👉} Une ligne avec un emoji du serveur",
+        "👉 Une autre ligne"
+      ],
+      "note": [
+        "-# Un petit texte sous la section"
+      ],
+      "boutons": [
+        {
+          "texte": "Voir le site",
+          "lien": "https://example.com",
+          "emoji": "🔗"
+        }
+      ]
+    }
+  ]
+}

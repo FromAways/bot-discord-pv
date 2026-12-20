@@ -1,0 +1,14 @@
+/*
+
+!/.gitignore
+!/.env.example
+!/README.md
+!/index.js
+!/config.js
+!/lancer.bat
+!/package.json
+!/package-lock.json
+!/langues/
+!/offres/
+/offres/*
+!/offres/exemple.json
