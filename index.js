@@ -29,6 +29,8 @@ const {
   ModalBuilder,
   TextInputBuilder,
   TextInputStyle,
+  LabelBuilder,
+  FileUploadBuilder,
 } = require('discord.js');
 
 const LANGUE = CONFIG.langue;
@@ -67,6 +69,8 @@ const client = new Client({
   partials: [Partials.GuildMember, Partials.Message, Partials.Channel],
   presence: { status: CONFIG.statut.etat },
 });
+
+client.setMaxListeners(30);
 
 const CONFIG_FILE = path.join(__dirname, 'config.json');
 let guildConfigs = {};
@@ -142,6 +146,18 @@ const CONFIG_KEYS = {
     def: tr('Bienvenue {user}, explique ta demande ici.\nUn membre du staff va te répondre.'),
     label: tr('Message dans le ticket'),
   },
+
+  confession_salon: { group: tr('Confessions'), type: 'channel', def: null, label: tr('Salon où arrivent les confessions') },
+  confession_titre: { group: tr('Confessions'), type: 'text', def: tr('Confessions'), label: tr('Titre du panneau') },
+  confession_message: {
+    group: tr('Confessions'),
+    type: 'text',
+    def: tr('Clique pour envoyer une confession. Tu choisiras si elle est anonyme ou non.'),
+    label: tr('Texte du panneau'),
+  },
+  confession_bouton: { group: tr('Confessions'), type: 'text', def: tr('Envoyer une confession'), label: tr('Texte du bouton') },
+  confession_emoji: { group: tr('Confessions'), type: 'text', def: '💭', label: tr('Emoji du bouton') },
+  confession_fil: { group: tr('Confessions'), type: 'text', def: tr('Commentez la confession ici !'), label: tr('Nom du fil de commentaires') },
 
   logs_categorie: { group: 'Logs', type: 'category', def: null, label: tr('Catégorie des logs') },
 
@@ -972,9 +988,7 @@ client.on('messageCreate', async (msg) => {
   }
 
   if (ar.antilink) {
-    const vanity = (guild.vanityURLCode || '').toLowerCase();
-    const links = msg.content.match(/(?:https?:\/\/|www\.)\S+|(?:discord\.gg|discord(?:app)?\.com\/invite)\/[\w-]+|\b[\w-]+\.(?:com|net|org|fr|gg|io|co|me|xyz|be|ly|tv|app|dev|link|site|shop|store)(?:\/\S*)?/gi) || [];
-    const bad = links.find((l) => !(vanity && new RegExp(`(?:discord\\.gg|discord(?:app)?\\.com\\/invite)\\/${vanity}(?![\\w-])`, 'i').test(l)));
+    const bad = findLink(guild, msg.content);
     if (bad) {
       await msg.delete().catch(() => {});
       sendLog(
@@ -1236,6 +1250,12 @@ client.on('guildMemberAdd', async (member) => {
 });
 
 const plain = (s) => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+function findLink(guild, content) {
+  const vanity = (guild.vanityURLCode || '').toLowerCase();
+  const links = content.match(/(?:https?:\/\/|www\.)\S+|(?:discord\.gg|discord(?:app)?\.com\/invite)\/[\w-]+|\b[\w-]+\.(?:com|net|org|fr|gg|io|co|me|xyz|be|ly|tv|app|dev|link|site|shop|store)(?:\/\S*)?/gi) || [];
+  return links.find((l) => !(vanity && new RegExp(`(?:discord\\.gg|discord(?:app)?\\.com\\/invite)\\/${vanity}(?![\\w-])`, 'i').test(l)));
+}
+
 function findBadword(guildId, content) {
   const text = plain(content);
   return (getAr(guildId).badwords || []).find((w) =>
@@ -2387,6 +2407,23 @@ const commands = {
           .setStyle(ButtonStyle.Secondary)
       );
       await msg.channel.send(box({ embeds: [embed], components: [row] }));
+      await msg.delete().catch(() => {});
+    },
+  },
+
+  confession: {
+    perm: null,
+    async run(msg, args) {
+      const gid = msg.guild.id;
+      const id = args[0] ? (/^<#(\d+)>$/.exec(args[0])?.[1] ?? /^(\d{15,21})$/.exec(args[0])?.[1]) : cfg(gid, 'confession_salon');
+      const channel = msg.guild.channels.cache.get(id);
+      if (!CONF_TYPES.includes(channel?.type)) {
+        return say(msg, tr('Usage : {0}confession #salon-des-confessions\nLe panneau est envoyé ici, les confessions arrivent dans le salon choisi', msg.prefix));
+      }
+      const missing = confMissing(channel);
+      if (missing.length) return say(msg, tr('Il manque des permissions au bot dans {0} : {1}', channel, missing.join(', ')));
+      setCfg(gid, 'confession_salon', channel.id);
+      await msg.channel.send(confPanel(gid));
       await msg.delete().catch(() => {});
     },
   },
@@ -4720,6 +4757,183 @@ client.on('interactionCreate', async (i) => {
   }
 });
 
+const CONF_FILE = path.join(__dirname, 'confessions.json');
+const CONF_TYPES = [ChannelType.GuildText, ChannelType.GuildAnnouncement];
+const CONF_WAIT = 30 * 1000;
+const CONF_IMAGES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
+const confLast = new Map();
+let confCount = {};
+try {
+  confCount = JSON.parse(fs.readFileSync(CONF_FILE, 'utf8'));
+} catch {
+  confCount = {};
+}
+
+function confMissing(channel) {
+  const perms = channel.permissionsFor(client.user.id);
+  const needed = [
+    [PermissionFlagsBits.ViewChannel, tr('voir le salon')],
+    [PermissionFlagsBits.SendMessages, tr('envoyer des messages')],
+    [PermissionFlagsBits.AttachFiles, tr('joindre des fichiers')],
+    [PermissionFlagsBits.CreatePublicThreads, tr('créer des fils')],
+    [PermissionFlagsBits.SendMessagesInThreads, tr('écrire dans les fils')],
+  ];
+  return needed.filter(([bit]) => !perms?.has(bit)).map(([, name]) => name);
+}
+
+function confButton(gid) {
+  const button = new ButtonBuilder()
+    .setCustomId('conf_new')
+    .setLabel(String(cfg(gid, 'confession_bouton') || tr('Envoyer une confession')).slice(0, 80))
+    .setStyle(ButtonStyle.Primary);
+  const emoji = buttonEmoji(cfg(gid, 'confession_emoji'));
+  if (emoji) button.setEmoji(emoji);
+  return button;
+}
+
+function confBox(gid) {
+  const container = new ContainerBuilder();
+  if (color(gid) != null) container.setAccentColor(color(gid));
+  return container;
+}
+
+function confPayload(container, files = []) {
+  return { components: [container], files, flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
+}
+
+function confPanel(gid) {
+  const text = [cfg(gid, 'confession_titre') && `## ${cfg(gid, 'confession_titre')}`, cfg(gid, 'confession_message')].filter(Boolean).join('\n');
+  const container = confBox(gid);
+  if (text) container.addTextDisplayComponents(new TextDisplayBuilder().setContent(text.slice(0, 3900)));
+  return confPayload(container.addActionRowComponents(new ActionRowBuilder().addComponents(confButton(gid))));
+}
+
+function confMessage(gid, { title, author, text, image, buttons }) {
+  const line = () => new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small);
+  const container = confBox(gid)
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(author ? `## ${title}\n${author}` : `## ${title}`))
+    .addSeparatorComponents(line())
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`\`\`\`\n${text.replace(/```/g, "'''")}\n\`\`\``));
+  if (image) {
+    container.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(`attachment://${image.name}`)));
+  }
+  if (buttons) {
+    container.addSeparatorComponents(line()).addActionRowComponents(
+      new ActionRowBuilder().addComponents(
+        confButton(gid),
+        new ButtonBuilder().setCustomId('conf_reply').setLabel(tr('Répondre')).setEmoji('↩️').setStyle(ButtonStyle.Secondary)
+      )
+    );
+  }
+  return confPayload(container, image ? [image] : []);
+}
+
+function confModal(anonymous, target) {
+  const reply = target !== 'new';
+  return new ModalBuilder()
+    .setCustomId(`conf_send:${anonymous}:${target}`)
+    .setTitle(reply ? tr('Répondre à la confession') : tr('Envoyer une confession'))
+    .addLabelComponents(
+      new LabelBuilder()
+        .setLabel(reply ? tr('Ta réponse') : tr('Ta confession'))
+        .setTextInputComponent(new TextInputBuilder().setCustomId('text').setStyle(TextInputStyle.Paragraph).setMaxLength(2000).setRequired(true)),
+      new LabelBuilder()
+        .setLabel(tr('Image (optionnel)'))
+        .setDescription(tr('Ajoute une image depuis ton appareil'))
+        .setFileUploadComponent(new FileUploadBuilder().setCustomId('image').setMinValues(0).setMaxValues(1).setRequired(false))
+    );
+}
+
+async function confSend(i, anonymous, target) {
+  const { guild } = i;
+  const gid = guild.id;
+  const text = i.fields.getTextInputValue('text').trim();
+  if (!text) return tr('Ton message est vide');
+
+  const wait = (confLast.get(`${gid}:${i.user.id}`) || 0) + CONF_WAIT - Date.now();
+  if (wait > 0) return tr('Attends encore {0} secondes', Math.ceil(wait / 1000));
+
+  const ar = getAr(gid);
+  if (ar.enabled && ar.antilink && findLink(guild, text)) return tr('Les liens sont interdits');
+  if (ar.enabled && protectOn(gid, 'antibadword') && findBadword(gid, text)) return tr('Ton message contient un mot interdit');
+
+  let image = null;
+  const file = i.fields.getUploadedFiles('image')?.first();
+  if (file) {
+    const ext = CONF_IMAGES[String(file.contentType).split(';')[0]];
+    if (!ext) return tr('Le fichier doit être une image (png, jpg, gif, webp)');
+    if (file.size > 10 * 1024 * 1024) return tr('Image trop lourde (10 Mo maximum)');
+    image = { attachment: file.url, name: `image.${ext}` };
+  }
+
+  const reply = target !== 'new';
+  const channel = reply ? i.channel : guild.channels.cache.get(cfg(gid, 'confession_salon'));
+  if (!channel) return tr('Salon des confessions non configuré');
+  const author = anonymous ? null : tr('Par {0}', i.user);
+  const key = `${gid}:${i.user.id}`;
+  confLast.set(key, Date.now());
+
+  try {
+    if (reply) {
+      const origin = await channel.messages.fetch(target);
+      const thread =
+        origin.thread ??
+        (await guild.channels.fetch(target).catch(() => null)) ??
+        (await origin.startThread({ name: confThreadName(gid) }));
+      await thread.send(confMessage(gid, { title: anonymous ? tr('Réponse anonyme') : tr('Réponse'), author, text, image }));
+      return tr('Réponse envoyée : {0}', thread);
+    }
+
+    const n = (confCount[gid] || 0) + 1;
+    confCount[gid] = n;
+    fs.writeFileSync(CONF_FILE, JSON.stringify(confCount, null, 2));
+    const title = anonymous ? tr('Confession anonyme (#{0})', n) : tr('Confession (#{0})', n);
+    const sent = await channel.send(confMessage(gid, { title, author, text, image, buttons: true }));
+    await sent.startThread({ name: confThreadName(gid) }).catch(() => console.error(tr('Impossible de créer le fil de la confession')));
+    return tr('Confession envoyée dans {0}', channel);
+  } catch {
+    confLast.delete(key);
+    console.error(tr('Erreur confession'));
+    return tr("Impossible d'envoyer, vérifie les permissions du bot");
+  }
+}
+
+function confThreadName(gid) {
+  return String(cfg(gid, 'confession_fil') || tr('Commentez la confession ici !')).slice(0, 100);
+}
+
+client.on('interactionCreate', async (i) => {
+  if (!i.guild || !i.customId?.startsWith('conf_')) return;
+  const [action, mode, target] = i.customId.split(':');
+
+  if (i.isButton() && (action === 'conf_new' || action === 'conf_reply')) {
+    const reply = action === 'conf_reply';
+    if (!reply && !i.guild.channels.cache.has(cfg(i.guildId, 'confession_salon'))) {
+      return i.reply(eph(i.guildId, tr('Salon des confessions non configuré'))).catch(() => {});
+    }
+    const id = reply ? i.message.id : 'new';
+    const row = new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId(`conf_pick:1:${id}`).setLabel(tr('Anonyme')).setStyle(ButtonStyle.Primary),
+      new ButtonBuilder().setCustomId(`conf_pick:0:${id}`).setLabel(tr('Non anonyme')).setStyle(ButtonStyle.Secondary)
+    );
+    return i
+      .reply({
+        content: reply ? tr('Ta réponse sera-t-elle anonyme ?') : tr('Ta confession sera-t-elle anonyme ?'),
+        components: [row],
+        flags: MessageFlags.Ephemeral,
+      })
+      .catch(() => {});
+  }
+
+  if (i.isButton() && action === 'conf_pick') return i.showModal(confModal(mode, target)).catch(() => {});
+
+  if (i.isModalSubmit() && action === 'conf_send') {
+    await i.deferUpdate().catch(() => {});
+    const result = await confSend(i, mode === '1', target);
+    return i.editReply({ content: result, components: [], allowedMentions: { parse: [] } }).catch(() => {});
+  }
+});
+
 const HELP = [
   {
     id: 'protect',
@@ -4807,13 +5021,14 @@ const HELP = [
   },
   {
     id: 'gw',
-    name: tr('Giveaways et tickets'),
+    name: tr('Giveaways, tickets et confessions'),
     cmds: [
       [tr('giveaway 1h 1 [@role] lot'), tr('Lancer un giveaway')],
       ['gend id', tr('Terminer un giveaway')],
       ['reroll id', tr('Tirer un autre gagnant')],
       [tr('ticket [texte]'), tr('Panneau des tickets')],
       ['close', tr('Fermer le ticket')],
+      [tr('confession #salon'), tr('Panneau des confessions')],
     ],
   },
   {

@@ -7,6 +7,7 @@ Bot Discord complet pour gérer un serveur : protection, modération, giveaways,
 - **Protection** : anti-raid, anti-bot, anti-lien, anti-spam, mots interdits, protection des salons, des rôles et des permissions
 - **Modération** : ban, kick, mute, avertissements, blacklist, verrouillage des salons
 - **Giveaways et tickets**
+- **Confessions** : anonymes ou non, avec image et fil de commentaires
 - **Rangs** : rôles selon les messages, le temps en vocal ou les invitations
 - **Rôles** : menu de rôles, rôles personnalisés, rôle soutien
 - **Salons** : vocaux temporaires, vérification, message de bienvenue, logs
@@ -69,6 +70,7 @@ Les réglages de chaque serveur se font sur Discord, avec `+config` pour les voi
 | `+punish derank/kick/ban` | Choisir la sanction des protections |
 | `+giveaway 1h 1 Nitro` | Lancer un giveaway |
 | `+ticket` | Envoyer le panneau des tickets |
+| `+confession #salon` | Envoyer le panneau des confessions (elles arrivent dans le salon choisi) |
 | `+logscreate` | Créer les salons de logs |
 | `+save` | Enregistrer le serveur dans un fichier |
 | `+load` | Remplacer le serveur par un serveur enregistré |
