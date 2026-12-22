@@ -69,6 +69,7 @@ Les réglages de chaque serveur se font sur Discord, avec `+config` pour les voi
 | `+wl @membre` | Ajouter un membre ou un bot de confiance |
 | `+punish derank/kick/ban` | Choisir la sanction des protections |
 | `+giveaway 1h 1 Nitro` | Lancer un giveaway |
+| `+guild moi/ici/id/off` | Choisir la guild (tag de serveur) qui donne le rôle soutien |
 | `+ticket` | Envoyer le panneau des tickets |
 | `+confession #salon` | Envoyer le panneau des confessions (elles arrivent dans le salon choisi) |
 | `+confession bas on/off` | Remettre le panneau en bas du salon après chaque confession |

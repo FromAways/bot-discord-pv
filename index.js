@@ -269,10 +269,31 @@ function hasStatusText(guildId, presence) {
   );
 }
 
+function tagName(guildId) {
+  const id = cfg(guildId, 'soutien_tag');
+  const saved = guildConfigs[guildId]?.soutien_tag_nom;
+  if (saved?.id === id) return saved.nom;
+  return client.guilds.cache.get(id)?.name ?? null;
+}
+
 function hasServerTag(guildId, user) {
   const tagGuild = cfg(guildId, 'soutien_tag');
   const pg = user?.primaryGuild;
   return Boolean(tagGuild && pg?.identityEnabled && pg.identityGuildId === tagGuild);
+}
+
+function roleProblem(role) {
+  if (role.id === role.guild.id || role.managed) return tr('{0} est géré par Discord, il ne peut pas être donné. Choisis un rôle normal.', role.name);
+  if (role.editable) return null;
+  if (!role.guild.members.me?.permissions?.has(PermissionFlagsBits.ManageRoles)) return tr('Il manque au bot la permission Gérer les rôles.');
+  return tr('Le rôle {0} est au-dessus de celui du bot. Mets le rôle du bot plus haut dans la liste des rôles.', role.name);
+}
+
+const roleWarned = new Map();
+function warnRole(guild, text) {
+  if (roleWarned.get(guild.id) === text) return;
+  roleWarned.set(guild.id, text);
+  console.error(tr('Role soutien impossible sur {0} : {1}', guild.name, text));
 }
 
 async function checkMember(member, presence, force = false) {
@@ -286,32 +307,48 @@ async function checkMember(member, presence, force = false) {
   const booster = cfg(gid, 'soutien_boost') && Boolean(member.premiumSinceTimestamp);
   const ok = hasStatusText(gid, p) || hasServerTag(gid, member.user) || booster;
   const hasRole = member.roles.cache.has(roleId);
+  if (ok === hasRole) return;
+
+  const problem = roleProblem(role);
+  if (problem) {
+    if (ok) warnRole(member.guild, problem);
+    return { problem };
+  }
+  roleWarned.delete(gid);
 
   try {
     if (ok && !hasRole) {
       await member.roles.add(role, booster ? 'Booster' : tr('Statut ou tag'));
       console.log(tr('Role donne: {0}', member.user.tag));
+      return { added: true };
     } else if (!ok && hasRole && cfg(gid, 'soutien_retrait')) {
       if (!force && (!p?.status || p.status === 'offline')) return;
       await member.roles.remove(role, tr('Plus de statut ni tag'));
       console.log(tr('Role retire: {0}', member.user.tag));
+      return { removed: true };
     }
-  } catch {
-    console.error(tr('Erreur role: {0}', member.user.tag));
+  } catch (e) {
+    console.error(tr('Erreur role: {0} ({1})', member.user.tag, e.message));
+    return { problem: e.message };
   }
+}
+
+async function scanGuild(guild) {
+  const result = { added: 0, removed: 0, problem: null };
+  const members = await guild.members.fetch({ withPresences: true });
+  for (const member of members.values()) {
+    const r = await checkMember(member);
+    if (r?.added) result.added++;
+    if (r?.removed) result.removed++;
+    if (r?.problem) result.problem = r.problem;
+  }
+  return result;
 }
 
 async function scanAll() {
   for (const guild of client.guilds.cache.values()) {
     if (!guild.roles.cache.has(cfg(guild.id, 'soutien_role'))) continue;
-    try {
-      const members = await guild.members.fetch({ withPresences: true });
-      for (const member of members.values()) {
-        await checkMember(member);
-      }
-    } catch {
-      console.error(tr('Scan echoue'));
-    }
+    await scanGuild(guild).catch(() => console.error(tr('Scan echoue')));
   }
 }
 
@@ -3233,7 +3270,10 @@ const commands = {
 
       const how = [];
       if (cfg(gid, 'soutien_statut')) how.push(tr('Mets `{0}` dans ton statut', cfg(gid, 'soutien_statut')));
-      if (cfg(gid, 'soutien_tag')) how.push(tr('Affiche le tag du serveur sur ton profil'));
+      if (cfg(gid, 'soutien_tag')) {
+        const name = cfg(gid, 'soutien_tag') === gid ? null : tagName(gid);
+        how.push(name ? tr('Affiche le tag **{0}** sur ton profil', name) : tr('Affiche le tag du serveur sur ton profil'));
+      }
       if (cfg(gid, 'soutien_boost')) how.push(tr('Booste le serveur'));
       const perks = String(cfg(gid, 'soutien_avantages') || '')
         .split(',')
@@ -3332,12 +3372,77 @@ const commands = {
     },
   },
 
+  guild: {
+    perm: null,
+    async run(msg, args) {
+      const gid = msg.guild.id;
+      const v = (args[0] || '').toLowerCase();
+      if (!v) {
+        const id = cfg(gid, 'soutien_tag');
+        return say(
+          msg,
+          [
+            id ? tr('**Guild actuelle :** {0} (`{1}`)', tagName(gid) ?? '?', id) : tr('Aucune guild configurée'),
+            '',
+            tr('`{0}guild moi` · la guild affichée sur ton profil', msg.prefix),
+            tr('`{0}guild ici` · la guild de ce serveur', msg.prefix),
+            tr('`{0}guild id ou lien` · la guild d\'un autre serveur', msg.prefix),
+            tr('`{0}guild off` · désactiver', msg.prefix),
+          ].join('\n'),
+          tr('Guild qui donne le rôle soutien')
+        );
+      }
+      if (v === 'off') {
+        setCfg(gid, 'soutien_tag', undefined);
+        setCfg(gid, 'soutien_tag_nom', undefined);
+        return say(msg, tr('Guild désactivée'));
+      }
+
+      let id, nom;
+      if (v === 'moi') {
+        const user = await client.users.fetch(msg.author.id, { force: true }).catch(() => msg.author);
+        const pg = user.primaryGuild;
+        if (!pg?.identityEnabled || !pg.identityGuildId) return say(msg, tr("Tu n'affiches aucune guild sur ton profil"));
+        id = pg.identityGuildId;
+        nom = pg.tag;
+      } else if (v === 'ici') {
+        id = gid;
+        nom = msg.guild.name;
+      } else if (/^\d{15,21}$/.test(v)) {
+        id = v;
+        nom = client.guilds.cache.get(id)?.name;
+      } else {
+        const invite = await client.fetchInvite(args[0]).catch(() => null);
+        if (!invite?.guild) return say(msg, tr('Serveur introuvable, donne son ID ou un lien d\'invitation valide'));
+        id = invite.guild.id;
+        nom = invite.guild.name;
+      }
+      setCfg(gid, 'soutien_tag', id);
+      setCfg(gid, 'soutien_tag_nom', nom ? { id, nom } : undefined);
+
+      const role = msg.guild.roles.cache.get(cfg(gid, 'soutien_role'));
+      const problem = role ? roleProblem(role) : tr("Configure d'abord le rôle : {0}set soutien_role @role", msg.prefix);
+      return say(
+        msg,
+        [tr('Ceux qui affichent la guild **{0}** sur leur profil auront le rôle soutien', nom || id), '', problem || tr('-# {0}scan pour le donner tout de suite', msg.prefix)].join('\n'),
+        tr('Guild qui donne le rôle soutien')
+      );
+    },
+  },
+
   scan: {
     perm: PermissionFlagsBits.ManageRoles,
     async run(msg) {
+      const gid = msg.guild.id;
+      const role = msg.guild.roles.cache.get(cfg(gid, 'soutien_role'));
+      if (!role) return say(msg, tr("Configure d'abord le rôle : {0}set soutien_role @role", msg.prefix));
+      const problem = roleProblem(role);
+      if (problem) return say(msg, problem, tr('Le bot ne peut pas donner le rôle'));
       await say(msg, tr('Scan en cours'));
-      await scanAll();
-      return msg.channel.send({ embeds: [mk(msg.guild.id, tr('Scan terminé'))] });
+      const r = await scanGuild(msg.guild).catch((e) => ({ added: 0, removed: 0, problem: e.message }));
+      const lines = [tr('**Rôles donnés :** {0}', r.added), tr('**Rôles retirés :** {0}', r.removed)];
+      if (r.problem) lines.push(tr('**Problème :** {0}', r.problem));
+      return msg.channel.send({ embeds: [mk(gid, lines.map((l) => `> ${l}`).join('\n'), tr('Scan terminé'))] });
     },
   },
 
@@ -3377,7 +3482,8 @@ const commands = {
       const parsed = parseValue(msg.guild, def.type, raw);
       if (parsed.error) return say(msg, parsed.error);
       setCfg(gid, key, parsed.value);
-      return say(msg, `**${def.label}**\n${showValue(msg.guild, key)}`);
+      const problem = key === 'soutien_role' && parsed.value ? roleProblem(msg.guild.roles.cache.get(parsed.value)) : null;
+      return say(msg, `**${def.label}**\n${showValue(msg.guild, key)}${problem ? `\n\n${problem}` : ''}`);
     },
   },
 
@@ -5059,6 +5165,7 @@ const HELP = [
       ['rolepersoclear', tr('Supprimer tous les rôles perso')],
       ['soutien', tr('Panneau du rôle soutien')],
       ['scan', tr('Vérifier le rôle soutien')],
+      [tr('guild moi / ici / id / off'), tr('Guild qui donne le rôle soutien')],
     ],
   },
   {
