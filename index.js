@@ -93,7 +93,7 @@ const CONFIG_KEYS = {
   soutien_tag: { group: tr('Soutien'), type: 'id', def: null, label: tr('ID du serveur dont le tag compte') },
   soutien_boost: { group: tr('Soutien'), type: 'bool', def: true, label: tr('Les boosters ont le rôle') },
   soutien_retrait: { group: tr('Soutien'), type: 'bool', def: true, label: tr('Retirer le rôle si plus de statut/tag/boost') },
-  soutien_avantages: { group: tr('Soutien'), type: 'text', def: tr('Pseudos exclusifs, Accès aux giveaways'), label: tr('Avantages (séparés par des virgules)') },
+  soutien_avantages: { group: tr('Soutien'), type: 'text', def: tr('Accès aux giveaways, Rôle perso'), label: tr('Avantages (séparés par des virgules)') },
   soutien_emoji: { group: tr('Soutien'), type: 'text', def: '', label: tr('Emoji des panneaux soutien et rôle perso') },
 
   autorole: { group: tr('Arrivées'), type: 'role', def: null, label: tr('Rôle donné à l\'arrivée') },
@@ -158,6 +158,7 @@ const CONFIG_KEYS = {
   confession_bouton: { group: tr('Confessions'), type: 'text', def: tr('Envoyer une confession'), label: tr('Texte du bouton') },
   confession_emoji: { group: tr('Confessions'), type: 'text', def: '💭', label: tr('Emoji du bouton') },
   confession_fil: { group: tr('Confessions'), type: 'text', def: tr('Commentez la confession ici !'), label: tr('Nom du fil de commentaires') },
+  confession_bas: { group: tr('Confessions'), type: 'bool', def: false, label: tr('Remettre le panneau en bas après chaque confession') },
 
   logs_categorie: { group: 'Logs', type: 'category', def: null, label: tr('Catégorie des logs') },
 
@@ -2415,6 +2416,12 @@ const commands = {
     perm: null,
     async run(msg, args) {
       const gid = msg.guild.id;
+      if (/^bas$/i.test(args[0])) {
+        if (!/^(on|off)$/i.test(args[1])) return say(msg, tr('Usage : {0}confession bas on/off', msg.prefix));
+        const on = args[1].toLowerCase() === 'on';
+        setCfg(gid, 'confession_bas', on);
+        return say(msg, on ? tr('Le panneau sera remis en bas après chaque confession') : tr('Le panneau ne bougera plus'));
+      }
       const id = args[0] ? (/^<#(\d+)>$/.exec(args[0])?.[1] ?? /^(\d{15,21})$/.exec(args[0])?.[1]) : cfg(gid, 'confession_salon');
       const channel = msg.guild.channels.cache.get(id);
       if (!CONF_TYPES.includes(channel?.type)) {
@@ -2423,7 +2430,12 @@ const commands = {
       const missing = confMissing(channel);
       if (missing.length) return say(msg, tr('Il manque des permissions au bot dans {0} : {1}', channel, missing.join(', ')));
       setCfg(gid, 'confession_salon', channel.id);
-      await msg.channel.send(confPanel(gid));
+      const panel = await msg.channel.send(confPanel(gid));
+      const old = confPanels[gid];
+      confSetPanel(gid, panel);
+      if (old && cfg(gid, 'confession_bas')) {
+        await msg.guild.channels.cache.get(old.channel)?.messages.delete(old.message).catch(() => {});
+      }
       await msg.delete().catch(() => {});
     },
   },
@@ -4769,6 +4781,48 @@ try {
   confCount = {};
 }
 
+const CONF_PANELS_FILE = path.join(__dirname, 'confessions-panneaux.json');
+const confMoves = new Map();
+let confPanels = {};
+try {
+  confPanels = JSON.parse(fs.readFileSync(CONF_PANELS_FILE, 'utf8'));
+} catch {
+  confPanels = {};
+}
+
+function confSetPanel(gid, message) {
+  if (message) confPanels[gid] = { channel: message.channelId, message: message.id };
+  else delete confPanels[gid];
+  fs.writeFileSync(CONF_PANELS_FILE, JSON.stringify(confPanels, null, 2));
+}
+
+async function confMovePanel(guild) {
+  const gid = guild.id;
+  const saved = confPanels[gid];
+  if (!saved || !cfg(gid, 'confession_bas')) return;
+  const channel = guild.channels.cache.get(saved.channel);
+  if (!channel) return confSetPanel(gid, null);
+  let old;
+  try {
+    old = await channel.messages.fetch({ message: saved.message, force: true });
+  } catch (e) {
+    if (e.code === 10008) confSetPanel(gid, null);
+    return;
+  }
+  const payload = confPanel(gid);
+  const panel = await channel.send({ ...payload, flags: payload.flags | MessageFlags.SuppressNotifications });
+  if (confPanels[gid]?.message !== saved.message) return panel.delete().catch(() => {});
+  confSetPanel(gid, panel);
+  await old.delete().catch(() => {});
+}
+
+function confQueueMove(guild) {
+  const next = (confMoves.get(guild.id) ?? Promise.resolve())
+    .then(() => confMovePanel(guild))
+    .catch(() => console.error(tr('Impossible de remettre le panneau des confessions en bas')));
+  confMoves.set(guild.id, next);
+}
+
 function confMissing(channel) {
   const perms = channel.permissionsFor(client.user.id);
   const needed = [
@@ -4890,6 +4944,7 @@ async function confSend(i, anonymous, target) {
     const title = anonymous ? tr('Confession anonyme (#{0})', n) : tr('Confession (#{0})', n);
     const sent = await channel.send(confMessage(gid, { title, author, text, image, buttons: true }));
     await sent.startThread({ name: confThreadName(gid) }).catch(() => console.error(tr('Impossible de créer le fil de la confession')));
+    confQueueMove(guild);
     return tr('Confession envoyée dans {0}', channel);
   } catch {
     confLast.delete(key);
@@ -4912,6 +4967,8 @@ client.on('interactionCreate', async (i) => {
       return i.reply(eph(i.guildId, tr('Salon des confessions non configuré'))).catch(() => {});
     }
     const id = reply ? i.message.id : 'new';
+    const isPanel = !reply && !JSON.stringify(i.message.components).includes('conf_reply');
+    if (isPanel && !confPanels[i.guildId]) confSetPanel(i.guildId, i.message);
     const row = new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId(`conf_pick:1:${id}`).setLabel(tr('Anonyme')).setStyle(ButtonStyle.Primary),
       new ButtonBuilder().setCustomId(`conf_pick:0:${id}`).setLabel(tr('Non anonyme')).setStyle(ButtonStyle.Secondary)
@@ -5029,6 +5086,7 @@ const HELP = [
       [tr('ticket [texte]'), tr('Panneau des tickets')],
       ['close', tr('Fermer le ticket')],
       [tr('confession #salon'), tr('Panneau des confessions')],
+      ['confession bas on/off', tr('Remettre le panneau en bas après chaque confession')],
     ],
   },
   {

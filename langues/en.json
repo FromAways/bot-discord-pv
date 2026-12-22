@@ -9,7 +9,6 @@
   "ID du serveur dont le tag compte": "ID of the server whose tag counts",
   "Les boosters ont le rôle": "Boosters get the role",
   "Retirer le rôle si plus de statut/tag/boost": "Remove the role when status/tag/boost is gone",
-  "Pseudos exclusifs, Accès aux giveaways": "Exclusive nicknames, Access to giveaways",
   "Avantages (séparés par des virgules)": "Perks (separated by commas)",
   "Emoji des panneaux soutien et rôle perso": "Emoji of the supporter and custom role panels",
   "Arrivées": "Arrivals",
@@ -900,5 +899,11 @@
   "Ta confession sera-t-elle anonyme ?": "Will your confession be anonymous?",
   "confession #salon": "confession #channel",
   "Panneau des confessions": "Confessions panel",
-  "Giveaways, tickets et confessions": "Giveaways, tickets and confessions"
+  "Giveaways, tickets et confessions": "Giveaways, tickets and confessions",
+  "Remettre le panneau en bas après chaque confession": "Move the panel back to the bottom after each confession",
+  "Usage : {0}confession bas on/off": "Usage: {0}confession bas on/off",
+  "Le panneau sera remis en bas après chaque confession": "The panel will move back to the bottom after each confession",
+  "Le panneau ne bougera plus": "The panel will no longer move",
+  "Impossible de remettre le panneau des confessions en bas": "Could not move the confessions panel to the bottom",
+  "Accès aux giveaways, Rôle perso": "Access to giveaways, Custom role"
 }

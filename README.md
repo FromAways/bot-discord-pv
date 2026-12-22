@@ -71,6 +71,7 @@ Les réglages de chaque serveur se font sur Discord, avec `+config` pour les voi
 | `+giveaway 1h 1 Nitro` | Lancer un giveaway |
 | `+ticket` | Envoyer le panneau des tickets |
 | `+confession #salon` | Envoyer le panneau des confessions (elles arrivent dans le salon choisi) |
+| `+confession bas on/off` | Remettre le panneau en bas du salon après chaque confession |
 | `+logscreate` | Créer les salons de logs |
 | `+save` | Enregistrer le serveur dans un fichier |
 | `+load` | Remplacer le serveur par un serveur enregistré |
